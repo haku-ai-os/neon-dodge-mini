@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<!-- スマホで横スクロール・誤ズームを防ぐ。viewport-fit=cover でノッチ対応 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>NEON DODGE MINI</title>
+<style>
+  /* ===== 基本リセット ===== */
+  :root{
+    --bg:#0a0a12;          /* 背景：深い黒紺 */
+    --cyan:#22d3ee;        /* ネオン・シアン */
+    --magenta:#ff3df0;     /* ネオン・マゼンタ */
+    --text:#f0f0f8;        /* メインテキスト */
+    --sub:rgba(240,240,248,.55);
+    --card:rgba(255,255,255,.04);
+    --border:rgba(255,255,255,.10);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Helvetica Neue",Arial,"Hiragino Sans","Noto Sans JP",sans-serif;
+    overflow:hidden;                 /* ページ全体はスクロールさせない */
+    -webkit-text-size-adjust:100%;
+  }
+  /* アプリ領域：画面いっぱい（dvhでモバイルのアドレスバー変動に追従） */
+  #app{position:fixed;inset:0;height:100vh;height:100dvh;width:100vw;overflow:hidden;}
+
+  /* 画面（スタート/ゲーム/結果）共通：重ねて表示切替 */
+  .screen{position:absolute;inset:0;display:none;}
+  .screen.active{display:flex;}
+
+  /* ===== カード型画面（スタート/結果）===== */
+  .card{
+    flex-direction:column;align-items:center;justify-content:center;
+    padding:24px 18px;text-align:center;
+    overflow-y:auto;-webkit-overflow-scrolling:touch;  /* 低い画面でも内部スクロールで全要素に到達 */
+  }
+  .panel{
+    width:100%;max-width:440px;
+    background:var(--card);border:1px solid var(--border);border-radius:18px;
+    padding:28px 22px;backdrop-filter:blur(10px);
+    box-shadow:0 0 40px rgba(34,211,238,.10), inset 0 0 0 1px rgba(255,255,255,.02);
+  }
+  .title{
+    font-size:clamp(30px,9vw,52px);font-weight:800;letter-spacing:2px;margin:0 0 6px;
+    background:linear-gradient(90deg,var(--cyan),var(--magenta));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 0 24px rgba(34,211,238,.25);
+  }
+  .subcopy{color:var(--sub);font-size:15px;margin:0 0 20px;letter-spacing:1px;}
+  .howto{color:var(--sub);font-size:13px;line-height:1.9;margin:18px 0 0;text-align:left;}
+  .howto b{color:var(--text);font-weight:700;}
+
+  /* ボタン共通 */
+  .btn{
+    display:inline-block;border:none;cursor:pointer;font-weight:700;
+    border-radius:14px;padding:15px 26px;font-size:17px;letter-spacing:1px;
+    color:#04121a;background:linear-gradient(90deg,var(--cyan),#7af5ff);
+    box-shadow:0 8px 24px rgba(34,211,238,.35);transition:transform .08s ease, box-shadow .2s;
+    -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  }
+  .btn:active{transform:scale(.96);}
+  .btn.secondary{
+    color:var(--text);background:transparent;border:1px solid var(--border);
+    box-shadow:none;font-size:15px;padding:13px 20px;
+  }
+  .btn.share{color:#1a0420;background:linear-gradient(90deg,var(--magenta),#ff9bf6);box-shadow:0 8px 24px rgba(255,61,240,.30);}
+  .btn-row{display:flex;flex-direction:column;gap:12px;margin-top:22px;}
+
+  /* ===== ゲーム画面：縦フレックスでHUD/盤面/操作を必ず収める ===== */
+  #gameScreen{flex-direction:column;}
+  .hud{
+    flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;
+    padding:12px 18px;padding-top:max(12px,env(safe-area-inset-top));
+    font-variant-numeric:tabular-nums;
+  }
+  .hud .stat{display:flex;flex-direction:column;line-height:1.1;}
+  .hud .stat .lbl{font-size:10px;letter-spacing:2px;color:var(--sub);}
+  .hud .stat .val{font-size:22px;font-weight:800;}
+  .hud .stat.best{text-align:right;}
+  .hud .stat.best .val{color:var(--magenta);}
+  .hud .stat .val.cyan{color:var(--cyan);}
+
+  .canvas-wrap{flex:1 1 auto;position:relative;min-height:0;}
+  #cv{display:block;width:100%;height:100%;touch-action:none;}  /* preventDefaultはCanvasに限定 */
+
+  /* スマホ操作ボタン（ゲーム中だけ#gameScreen内に表示＝自動的に他画面で非表示） */
+  .controls{
+    flex:0 0 auto;display:flex;gap:14px;
+    padding:14px 16px;padding-bottom:max(16px,env(safe-area-inset-bottom));
+  }
+  .ctrl{
+    flex:1 1 0;border:1px solid var(--border);border-radius:16px;
+    background:rgba(255,255,255,.05);color:var(--text);
+    font-size:18px;font-weight:800;letter-spacing:1px;padding:18px 0;cursor:pointer;
+    -webkit-tap-highlight-color:transparent;touch-action:none;user-select:none;
+    box-shadow:inset 0 0 18px rgba(34,211,238,.08);
+  }
+  .ctrl:active{background:rgba(34,211,238,.16);}
+
+  /* 結果画面の数値表示 */
+  .result-grid{display:flex;justify-content:center;gap:26px;margin:6px 0 4px;}
+  .result-grid .cell{display:flex;flex-direction:column;}
+  .result-grid .cell .lbl{font-size:11px;letter-spacing:2px;color:var(--sub);}
+  .result-grid .cell .num{font-size:30px;font-weight:800;}
+  .rank{
+    font-size:clamp(40px,12vw,60px);font-weight:800;margin:10px 0 2px;letter-spacing:2px;
+    background:linear-gradient(90deg,var(--cyan),var(--magenta));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .rank-title{color:var(--sub);font-size:14px;letter-spacing:3px;margin-bottom:6px;}
+  .footer{margin-top:18px;color:var(--sub);font-size:12px;letter-spacing:1px;}
+  .footer a{color:var(--cyan);text-decoration:none;}
+  .pc-only{display:block;}
+  @media (pointer:coarse){ .pc-only{display:none;} } /* タッチ端末ではPCキー説明を控えめに */
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== スタート画面 ===== -->
+  <section id="startScreen" class="screen card active">
+    <div class="panel">
+      <h1 class="title">NEON&nbsp;DODGE<br>MINI</h1>
+      <p class="subcopy">光をよけろ。</p>
+      <button class="btn" id="btnStart">START</button>
+      <div class="howto">
+        <b>遊び方</b><br>
+        上から落ちてくる光を、自機を左右に動かして避け続けるだけ。<br>
+        だんだん速くなります。どこまで耐えられる？<br><br>
+        <b>操作</b><br>
+        <span class="pc-only">PC：← → または A / D で移動 ／ Space・Enter で開始<br></span>
+        スマホ：自機を指でドラッグ、または下の <b>LEFT / RIGHT</b> ボタン
+      </div>
+      <div class="footer">Created by <a id="footMakerStart" href="#" target="_blank" rel="noopener">@ai_side_haku</a></div>
+    </div>
+  </section>
+
+  <!-- ===== ゲーム画面 ===== -->
+  <section id="gameScreen" class="screen">
+    <div class="hud">
+      <div class="stat"><span class="lbl">SCORE</span><span class="val cyan" id="hudScore">0</span></div>
+      <div class="stat best"><span class="lbl">BEST</span><span class="val" id="hudBest">0</span></div>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="cv"></canvas>
+    </div>
+    <div class="controls">
+      <button class="ctrl" id="btnLeft">◀ LEFT</button>
+      <button class="ctrl" id="btnRight">RIGHT ▶</button>
+    </div>
+  </section>
+
+  <!-- ===== 結果画面 ===== -->
+  <section id="overScreen" class="screen card">
+    <div class="panel">
+      <p class="rank-title">RESULT</p>
+      <div class="rank" id="rankLetter">D</div>
+      <p class="rank-title" id="rankName">WARM UP</p>
+      <div class="result-grid">
+        <div class="cell"><span class="lbl">SCORE</span><span class="num" id="overScore">0</span></div>
+        <div class="cell"><span class="lbl">BEST</span><span class="num" id="overBest" style="color:var(--magenta)">0</span></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btnRetry">RETRY</button>
+        <button class="btn share" id="btnShare">Xで結果をシェア</button>
+        <button class="btn secondary" id="btnNote">このゲームの作り方を見る</button>
+      </div>
+      <div class="footer">Created by <a id="footMakerOver" href="#" target="_blank" rel="noopener">@ai_side_haku</a></div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   NEON DODGE MINI  — 1ファイル完結 / 外部依存なし
+   仕様: 自機を左右に動かし落下する障害物を避ける。生存でスコア加算、時間で難化。
+   ========================================================================= */
+
+// --- 公開後に差し替える定数（GitHub Pages / note） ---
+const PUBLIC_URL = "https://haku-ai-os.github.io/neon-dodge-mini/";
+const NOTE_URL   = "https://note.com/yoshi_pyjava";
+const X_HANDLE   = "ai_side_haku";
+
+// --- 画面要素 ---
+const startScreen = document.getElementById("startScreen");
+const gameScreen  = document.getElementById("gameScreen");
+const overScreen  = document.getElementById("overScreen");
+const cv  = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+
+const hudScore = document.getElementById("hudScore");
+const hudBest  = document.getElementById("hudBest");
+const overScore= document.getElementById("overScore");
+const overBest = document.getElementById("overBest");
+const rankLetter = document.getElementById("rankLetter");
+const rankName   = document.getElementById("rankName");
+
+// フッターの @ハンドルをXプロフィールへ
+const xProfile = "https://twitter.com/" + X_HANDLE;
+document.getElementById("footMakerStart").href = xProfile;
+document.getElementById("footMakerOver").href  = xProfile;
+
+// --- ゲーム状態 ---
+let W = 0, H = 0, dpr = 1;          // Canvasの論理サイズ（CSSピクセル）
+let running = false;
+let raf = 0;
+let lastTime = 0;
+let elapsed = 0;                    // 経過秒（難易度に使う）
+let score = 0, best = 0;
+let obstacles = [];
+let spawnTimer = 0;
+let shake = 0;                      // 被弾時の画面揺れ
+let flash = 0;                      // 被弾時のフラッシュ
+let bgOffset = 0;                   // 背景グリッドの流れ
+
+// 自機
+const player = { x:0, y:0, w:60, h:18 };
+
+// 入力
+let leftPressed = false, rightPressed = false;
+let dragging = false;
+
+// ---------- サイズ調整 ----------
+function resize(){
+  const wrap = cv.parentElement;
+  const cssW = wrap.clientWidth;
+  const cssH = wrap.clientHeight;
+  if(cssW === 0 || cssH === 0) return;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width  = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = cssW; H = cssH;
+  // 自機サイズ・位置を画面幅に合わせる
+  player.w = Math.max(44, Math.min(90, W * 0.16));
+  player.h = 18;
+  player.y = H - 28 - player.h;
+  player.x = Math.max(0, Math.min(W - player.w, player.x || (W - player.w) / 2));
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 200));
+if(window.ResizeObserver){ new ResizeObserver(resize).observe(cv.parentElement); }
+
+// ---------- 効果音（任意・Web Audioで自前生成。失敗してもゲームは継続） ----------
+let actx = null;
+function audioInit(){ try{ if(!actx) actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+function beep(freq, dur, type){
+  if(!actx) return;
+  try{
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.value = 0.06;
+    o.connect(g); g.connect(actx.destination);
+    const t = actx.currentTime;
+    g.gain.setValueAtTime(0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.start(t); o.stop(t + dur);
+  }catch(e){}
+}
+
+// ---------- 画面遷移 ----------
+function show(screen){
+  [startScreen, gameScreen, overScreen].forEach(s => s.classList.remove("active"));
+  screen.classList.add("active");
+}
+
+function startGame(){
+  audioInit();
+  show(gameScreen);
+  resize();
+  // 初期化
+  running = true; elapsed = 0; score = 0; obstacles = []; spawnTimer = 0;
+  shake = 0; flash = 0;
+  player.x = (W - player.w) / 2;
+  leftPressed = rightPressed = dragging = false;
+  beep(660, 0.12, "triangle");
+  lastTime = performance.now();
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(loop);
+}
+
+function gameOver(){
+  running = false;
+  cancelAnimationFrame(raf);
+  beep(150, 0.35, "sawtooth");
+  const s = Math.floor(score);
+  if(s > best) best = s;
+  const r = rankOf(s);
+  overScore.textContent = s;
+  overBest.textContent  = best;
+  rankLetter.textContent = r.letter;
+  rankName.textContent   = r.name;
+  show(overScreen);
+}
+
+// ---------- ランク判定 ----------
+function rankOf(s){
+  if(s >= 1600) return {letter:"S", name:"NEON MASTER"};
+  if(s >= 1100) return {letter:"A", name:"LIGHT RUNNER"};
+  if(s >= 650)  return {letter:"B", name:"DODGER"};
+  if(s >= 300)  return {letter:"C", name:"ROOKIE"};
+  return {letter:"D", name:"WARM UP"};
+}
+
+// ---------- 障害物の生成 ----------
+function spawnObstacle(){
+  const w = Math.max(36, (0.12 + Math.random() * 0.10) * W);
+  const h = 16 + Math.random() * 14;
+  const x = Math.random() * (W - w);
+  const useCyan = Math.random() < 0.5;
+  obstacles.push({ x, y:-h, w, h, color: useCyan ? "#22d3ee" : "#ff3df0" });
+}
+
+// ---------- 更新 ----------
+function update(dt){
+  elapsed += dt;
+  // 難易度：時間で落下速度↑・出現間隔↓（理不尽防止に上限/下限）
+  const fallSpeed     = Math.min(640, 170 + elapsed * 16);
+  const spawnInterval = Math.max(0.40, 0.95 - elapsed * 0.02);
+  const playerSpeed   = Math.max(420, W * 1.5);
+
+  // 自機移動（キー / ボタン）
+  let dir = 0;
+  if(leftPressed)  dir -= 1;
+  if(rightPressed) dir += 1;
+  player.x += dir * playerSpeed * dt;
+  player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+  // 障害物の出現
+  spawnTimer += dt;
+  if(spawnTimer >= spawnInterval){ spawnTimer = 0; spawnObstacle(); }
+
+  // 障害物の落下＋当たり判定＋退場
+  for(let i = obstacles.length - 1; i >= 0; i--){
+    const o = obstacles[i];
+    o.y += fallSpeed * dt;
+    // AABB 衝突（少し甘めの判定で理不尽さを軽減）
+    if(o.y + o.h > player.y + 3 && o.y < player.y + player.h - 3 &&
+       o.x + o.w > player.x + 4 && o.x < player.x + player.w - 4){
+      shake = 14; flash = 1;
+      gameOver();
+      return;
+    }
+    if(o.y > H + 40) obstacles.splice(i, 1);
+  }
+
+  // スコア：速いほど多く入る（生存報酬）
+  score += fallSpeed * dt * 0.1;
+  hudScore.textContent = Math.floor(score);
+  hudBest.textContent  = Math.max(best, Math.floor(score));
+
+  // 演出の減衰
+  if(shake > 0) shake = Math.max(0, shake - dt * 40);
+  if(flash > 0) flash = Math.max(0, flash - dt * 3);
+  bgOffset = (bgOffset + fallSpeed * dt * 0.5) % 48;
+}
+
+// ---------- 描画 ----------
+function drawBackground(){
+  // 奥行きのある背景グラデーション
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#0c0c18");
+  g.addColorStop(1, "#06060d");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // 流れる横グリッド（移動感）
+  ctx.strokeStyle = "rgba(34,211,238,.06)";
+  ctx.lineWidth = 1;
+  for(let y = -48 + bgOffset; y < H; y += 48){
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+}
+
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function render(){
+  ctx.save();
+  if(shake > 0){
+    ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  }
+  drawBackground();
+
+  // 障害物（ネオン発光）
+  for(const o of obstacles){
+    ctx.save();
+    ctx.shadowBlur = 18; ctx.shadowColor = o.color;
+    ctx.fillStyle = o.color;
+    roundRect(o.x, o.y, o.w, o.h, 6); ctx.fill();
+    ctx.restore();
+  }
+
+  // 自機（シアンのグロー）
+  ctx.save();
+  ctx.shadowBlur = 24; ctx.shadowColor = "#22d3ee";
+  const pg = ctx.createLinearGradient(player.x, 0, player.x + player.w, 0);
+  pg.addColorStop(0, "#7af5ff"); pg.addColorStop(1, "#22d3ee");
+  ctx.fillStyle = pg;
+  roundRect(player.x, player.y, player.w, player.h, 9); ctx.fill();
+  // コア光
+  ctx.shadowBlur = 0; ctx.fillStyle = "rgba(255,255,255,.85)";
+  roundRect(player.x + player.w * 0.32, player.y + 5, player.w * 0.36, 4, 2); ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+
+  // 被弾フラッシュ（最前面・揺れの影響を受けない）
+  if(flash > 0){
+    ctx.fillStyle = "rgba(255,255,255," + (flash * 0.5) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ---------- ループ ----------
+function loop(now){
+  const dt = Math.min(0.05, (now - lastTime) / 1000); // タブ復帰時のジャンプ防止
+  lastTime = now;
+  if(running){ update(dt); }
+  render();
+  if(running) raf = requestAnimationFrame(loop);
+}
+
+// ---------- 入力：キーボード ----------
+window.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if(k === "arrowleft" || k === "a"){ leftPressed = true; }
+  else if(k === "arrowright" || k === "d"){ rightPressed = true; }
+  else if((k === " " || k === "enter")){
+    if(!gameScreen.classList.contains("active")) startGame();
+  }
+  if(["arrowleft","arrowright"," "].includes(e.key.toLowerCase()) || e.key === " ") {
+    if(gameScreen.classList.contains("active")) e.preventDefault();
+  }
+});
+window.addEventListener("keyup", (e) => {
+  const k = e.key.toLowerCase();
+  if(k === "arrowleft" || k === "a") leftPressed = false;
+  if(k === "arrowright" || k === "d") rightPressed = false;
+});
+
+// ---------- 入力：Canvasを指/マウスでドラッグ ----------
+function pointerToX(clientX){
+  const rect = cv.getBoundingClientRect();
+  return ((clientX - rect.left) - player.w / 2);
+}
+cv.addEventListener("pointerdown", (e) => {
+  dragging = true;
+  player.x = Math.max(0, Math.min(W - player.w, pointerToX(e.clientX)));
+  e.preventDefault();
+});
+cv.addEventListener("pointermove", (e) => {
+  if(!dragging) return;
+  player.x = Math.max(0, Math.min(W - player.w, pointerToX(e.clientX)));
+  e.preventDefault();
+});
+window.addEventListener("pointerup", () => { dragging = false; });
+
+// ---------- 入力：スマホ左右ボタン（長押しで連続移動） ----------
+function holdBtn(el, set){
+  el.addEventListener("pointerdown", (e) => { set(true);  el.setPointerCapture && el.setPointerCapture(e.pointerId); e.preventDefault(); });
+  el.addEventListener("pointerup",   (e) => { set(false); e.preventDefault(); });
+  el.addEventListener("pointercancel", () => set(false));
+  el.addEventListener("pointerleave",  () => set(false));
+}
+holdBtn(document.getElementById("btnLeft"),  v => leftPressed = v);
+holdBtn(document.getElementById("btnRight"), v => rightPressed = v);
+
+// ---------- ボタン：開始/リトライ/シェア/note ----------
+document.getElementById("btnStart").addEventListener("click", startGame);
+document.getElementById("btnRetry").addEventListener("click", startGame);
+
+document.getElementById("btnShare").addEventListener("click", () => {
+  const s = Math.floor(Number(overScore.textContent)) || 0;
+  const r = rankOf(s);
+  const text =
+    "NEON DODGE MINI で SCORE " + s + "（ランク " + r.letter + " / " + r.name + "）！\n" +
+    "光をよけるだけのネオン避けゲー。\n" +
+    PUBLIC_URL + "\n" +
+    "#ChatGPTで作れる #AIゲーム #避けゲー @" + X_HANDLE;
+  const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(text);
+  window.open(url, "_blank", "noopener");
+});
+document.getElementById("btnNote").addEventListener("click", () => {
+  window.open(NOTE_URL, "_blank", "noopener");
+});
+
+// 起動時：スタート画面を表示
+show(startScreen);
+</script>
+</body>
+</html>
